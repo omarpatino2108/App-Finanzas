@@ -99,10 +99,12 @@ body.locked header,body.locked main,body.locked nav{display:none}
 .big{font-size:30px;font-weight:800}
 .tip{display:grid;grid-template-columns:30px 1fr;gap:4px 8px;padding:10px 0;border-bottom:1px solid var(--bd)}
 .tip:last-child{border-bottom:0}
+.hrow{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.hinst{background:var(--on);color:var(--pri);border:0;border-radius:99px;padding:8px 12px;font-size:13px;font-weight:700;white-space:nowrap}
 </style>
 </head>
 <body>
-<header><h1>💰 Mis Finanzas</h1><p id="sub"></p></header>
+<header><div class="hrow"><div><h1>💰 Mis Finanzas</h1><p id="sub"></p></div><button id="inst" class="hinst" data-act="install" hidden>⬇ Instalar app</button></div></header>
 <main id="view"></main>
 <nav id="nav">
   <button data-tab="resumen"><span>🏠</span>Resumen</button>
@@ -739,10 +741,20 @@ function incomeStatus(i) {
 const incPerMonth = () => sum(S.incomes.filter(i => i.kind !== 'unico'), perMonth);
 const fixPerMonth = () => sum(S.bills.filter(b => b.kind !== 'unico'), perMonth);
 
+function installCard() {
+  if (isStandalone() || !/^https?:$/.test(location.protocol)) return '';
+  try { if (localStorage.getItem('mf_hide_install')) return ''; } catch (e) {}
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const how = deferredPrompt ? '<button class="btn" data-act="install">⬇ Instalar app en este teléfono</button>'
+    : ios ? '<p class="mut" style="margin:0">En Safari toca el botón <b>Compartir</b> y elige <b>Agregar a pantalla de inicio</b>.</p>'
+    : '<p class="mut" style="margin:0">En Chrome abre el menú <b>⋮</b> y elige <b>Instalar aplicación</b> (o <b>Agregar a pantalla de inicio</b>).</p>';
+  return `<div class="card"><div class="row sp" style="margin:0"><h2 style="margin:0">📲 Instala la app</h2><button class="x" data-act="hide-install" aria-label="Ocultar">✕</button></div>
+    <p class="mut">Tendrás su ícono en la pantalla de inicio, se abre a pantalla completa y funciona sin internet.</p>${how}</div>`;
+}
 function resumenExtra() {
   const hasData = S.assets.length || S.incomes.length || S.debts.length || S.portfolio.length || S.settings.emergencyFund;
   const P = patrimonio(), top = tips()[0];
-  return `${hasData ? `<div class="card"><div class="row sp" style="margin:0"><h2 style="margin:0">Patrimonio neto</h2><button class="btn ghost sm" data-act="goto-pat">Ver</button></div>
+  return `${installCard()}${hasData ? `<div class="card"><div class="row sp" style="margin:0"><h2 style="margin:0">Patrimonio neto</h2><button class="btn ghost sm" data-act="goto-pat">Ver</button></div>
     <div class="big ${P.neto >= 0 ? 'pos' : 'neg'}">${money(P.neto)}</div><div class="mut">Activos ${money(P.activos)} − deudas ${money(P.debt)}</div></div>` : ''}
   ${top ? `<div class="card"><div class="row sp" style="margin:0"><h2 style="margin:0">💡 Consejo para ti</h2><button class="btn ghost sm" data-act="goto-tips">Ver más</button></div><p style="margin:6px 0 0"><b>${esc(top.t)}</b></p><p class="mut" style="margin:2px 0 0">${esc(top.d)}</p></div>` : ''}`;
 }
@@ -1166,6 +1178,8 @@ document.addEventListener('click', e => {
     case 'del-income': removeBy('incomes', id, '¿Eliminar este ingreso?'); break;
     case 'exit-app': ui.exited = true; ui.tab = 'resumen'; lockApp(); try { window.close(); } catch (e) {} break;
     case 'goto-home': ui.tab = 'resumen'; render(); window.scrollTo(0, 0); break;
+    case 'install': doInstall(); break;
+    case 'hide-install': try { localStorage.setItem('mf_hide_install', '1'); } catch (e) {} render(); break;
     case 'export': doExport(); break;
     case 'import': $('#imp').click(); break;
     case 'wipe': if (confirm('¿Borrar TODOS los datos de este teléfono? Esta acción no se puede deshacer.') && confirm('Confirma de nuevo: se borrará todo.')) { S = normalize(null); save(); render(); toast('Datos borrados'); } break;
@@ -1173,6 +1187,22 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => { if (e.target.closest('#sim')) { ui.sim.touched = true; runSim(); } });
 $('#imp').addEventListener('change', e => { const f = e.target.files[0]; if (f) doImport(f); e.target.value = ''; });
+/* ========== Instalación (PWA) ========== */
+let deferredPrompt = null;
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+function updateInstallUI() {
+  const show = !!deferredPrompt && !isStandalone();
+  document.querySelectorAll('#inst, #linst').forEach(b => { b.hidden = !show; });
+  if (ui.unlocked && ui.tab === 'resumen') render();
+}
+async function doInstall() {
+  if (!deferredPrompt) { toast('En Chrome: menú ⋮ → Instalar aplicación'); return; }
+  const ev = deferredPrompt; deferredPrompt = null; updateInstallUI();
+  try { await ev.prompt(); const r = await ev.userChoice; if (r && r.outcome === 'accepted') toast('Instalando…'); } catch (e) {}
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; updateInstallUI(); });
+window.addEventListener('appinstalled', () => { deferredPrompt = null; updateInstallUI(); toast('App instalada ✅'); });
+
 /* ========== Contraseña ========== */
 const AUTH = 'mis_finanzas_auth_v1';
 const getAuth = () => { try { return JSON.parse(localStorage.getItem(AUTH)); } catch (e) { return null; } };
@@ -1226,7 +1256,9 @@ function showLock(mode) {
     ${mode !== 'login' ? fld('pw1', 'Nueva contraseña', 'new-password') + fld('pw2', 'Repite la contraseña', 'new-password') : ''}
     <p class="err" id="lerr" role="alert"></p><button class="btn" type="submit" id="lbtn">${mode === 'setup' ? 'Guardar y entrar' : mode === 'change' ? 'Cambiar' : 'Entrar'}</button>
     ${mode === 'change' ? '<button type="button" class="btn ghost" id="lcancel">Cancelar</button>' : ''}</form>
-    ${mode === 'login' ? '<button class="lnk" data-act="forgot">Olvidé mi contraseña</button>' : ''}</div>`;
+    ${mode === 'login' ? '<button class="lnk" data-act="forgot">Olvidé mi contraseña</button>' : ''}
+    <button class="btn ghost" id="linst" data-act="install" style="margin-top:14px" hidden>⬇ Instalar app</button></div>`;
+  updateInstallUI();
   const err = m => { $('#lerr').textContent = m; };
   const first = L.querySelector('input'); if (first) first.focus();
   if (mode === 'change') $('#lcancel').addEventListener('click', () => { L.hidden = true; document.body.classList.remove('locked'); render(); });
