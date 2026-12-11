@@ -95,6 +95,10 @@ body.locked header,body.locked main,body.locked nav{display:none}
 .q:last-child{border-bottom:0}
 .q .nm{font-weight:600}
 .q .vals{text-align:right;white-space:nowrap}
+[hidden]{display:none !important}
+.big{font-size:30px;font-weight:800}
+.tip{display:grid;grid-template-columns:30px 1fr;gap:4px 8px;padding:10px 0;border-bottom:1px solid var(--bd)}
+.tip:last-child{border-bottom:0}
 </style>
 </head>
 <body>
@@ -103,6 +107,7 @@ body.locked header,body.locked main,body.locked nav{display:none}
 <nav id="nav">
   <button data-tab="resumen"><span>🏠</span>Resumen</button>
   <button data-tab="mov"><span>💸</span>Movimientos</button>
+  <button data-tab="pat"><span>🏦</span>Patrimonio</button>
   <button data-tab="deudas"><span>🧾</span>Deudas</button>
   <button data-tab="pagos"><span>🔔</span>Pagos</button>
   <button data-tab="inv"><span>📈</span>Inversión</button>
@@ -145,6 +150,7 @@ const CAT_SELECT = [
 ];
 const BILL_CATS = [...CATS.Necesidad, ...CATS.Deseo];
 const groupOf = cat => CATS.Necesidad.includes(cat) ? 'Necesidad' : CATS.Ahorro.includes(cat) ? 'Ahorro' : 'Deseo';
+const ASSET_T = { 'Efectivo': 'liq', 'Cuenta bancaria / ahorro': 'liq', 'Inversiones': 'inv', 'Me deben (por cobrar)': 'cobrar', 'Vehículo': 'fijo', 'Inmueble': 'fijo', 'Equipo / electrónicos': 'fijo', 'Otro': 'fijo' };
 const INSTRUMENTS = ['Cetes', 'GBM+ Smart Cash', 'Fondo de inversión', 'ETF / acciones', 'Cajita / cuenta con rendimiento', 'Pagaré / depósito a plazo', 'Afore (voluntaria)', 'FIBRAs', 'Cripto', 'Otro'];
 
 /* ========== Estado y persistencia ========== */
@@ -187,6 +193,11 @@ function normalize(r) {
       minPayment: Math.max(0, num(d.minPayment)), dueDay: day(d.dueDay), rate: Math.max(0, num(d.rate))
     })),
     bills: arr('bills').filter(Boolean).map(normBill),
+    assets: arr('assets').filter(Boolean).map(a => ({
+      id: String(a.id || uid()), nombre: String(a.nombre || 'Activo'), tipo: Object.prototype.hasOwnProperty.call(ASSET_T, a.tipo) ? a.tipo : 'Otro',
+      valor: num(a.valor), costo: Math.max(0, num(a.costo)), valueDate: ISO_RE.test(a.valueDate) ? a.valueDate : todayISO(), valueTs: num(a.valueTs) || Date.now()
+    })),
+    incomes: arr('incomes').filter(Boolean).map(b => ({ ...normBill(b), cat: String(b.cat || 'Sueldo') })),
     portfolio: arr('portfolio').filter(x => x && ISO_RE.test(x.date)).map(x => ({
       id: String(x.id || uid()), date: x.date, instrument: String(x.instrument || 'Otro'),
       amount: Math.max(0, num(x.amount)), note: String(x.note || '')
@@ -195,7 +206,8 @@ function normalize(r) {
       emergencyFund: Math.max(0, num(st.emergencyFund)),
       profile: ['conservador', 'moderado', 'agresivo'].includes(st.profile) ? st.profile : 'moderado',
       strategy: st.strategy === 'bola' ? 'bola' : 'avalancha',
-      cetes: Math.min(100, Math.max(0, num(st.cetes)))
+      cetes: Math.min(100, Math.max(0, num(st.cetes))),
+      mainAsset: String(st.mainAsset || '')
     },
     market: { ts: num(r && r.market && r.market.ts), q: (r && r.market && r.market.q && typeof r.market.q === 'object') ? r.market.q : {} }
   };
@@ -208,7 +220,7 @@ function save() {
   catch (e) { toast('No se pudo guardar: almacenamiento bloqueado o lleno. Exporta un respaldo.'); }
 }
 let S = load();
-const ui = { tab: 'resumen', invTab: 'ruta', unlocked: false, hiddenAt: 0, mkt: { loading: false, msg: '' }, month: todayISO().slice(0, 7), sim: { ini: 0, mes: 1000, tasa: 7, anios: 10, inf: 4 } };
+const ui = { tab: 'resumen', patTab: 'balance', invTab: 'ruta', unlocked: false, hiddenAt: 0, mkt: { loading: false, msg: '' }, month: todayISO().slice(0, 7), sim: { ini: 0, mes: 1000, tasa: 7, anios: 10, inf: 4 } };
 
 /* ========== Cálculos ========== */
 function monthStats(ym) {
@@ -284,7 +296,7 @@ function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''
 const opt = (o, v) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(o)}</option>`;
 function fieldHTML(f) {
   const id = 'fld_' + f.k, v = f.value ?? '';
-  if (f.type === 'checkbox') return `<label class="chk"><input type="checkbox" id="${id}" name="${f.k}" ${f.value ? 'checked' : ''}> ${esc(f.label)}</label>`;
+  if (f.type === 'checkbox') return `<label class="chk" data-fld="${f.k}"><input type="checkbox" id="${id}" name="${f.k}" ${f.value ? 'checked' : ''}> ${esc(f.label)}</label>`;
   let ctl;
   if (f.type === 'select') {
     ctl = `<select id="${id}" name="${f.k}">${f.options.map(o => typeof o === 'string' ? opt(o, v) : `<optgroup label="${esc(o.g)}">${o.o.map(x => opt(x, v)).join('')}</optgroup>`).join('')}</select>`;
@@ -362,6 +374,7 @@ function viewResumen() {
   <div class="card"><div class="row sp"><h2 style="margin:0">Próximos pagos</h2><button class="btn ghost sm" data-tab="pagos">Ver todos</button></div>
     ${upcoming.length ? upcoming.map(b => { const s = billStatus(b); return `<div class="item"><div>${esc(b.nombre)}<div class="mut">${fmtDate(s.dueISO)}</div></div><div class="r"><b>${money(b.amount)}</b><div>${chip(s.label, s.cls)}</div></div></div>`; }).join('') : '<p class="empty">Sin pagos pendientes. Agrégalos en la pestaña Pagos.</p>'}
   </div>
+  ${resumenExtra()}
   <div class="card"><h2>Respaldo de datos</h2>
     <p class="mut">Todo se guarda solo en este teléfono (navegador). Si borras los datos del navegador, se pierde. Exporta un respaldo de vez en cuando.</p>
     <div class="row"><button class="btn sm" data-act="lock">🔒 Bloquear ahora</button><button class="btn ghost sm" data-act="chpw">Cambiar contraseña</button></div>
@@ -699,12 +712,236 @@ function runSim() {
     <p class="note">Gris: lo que aportas. Verde: intereses generados.</p>`;
 }
 
+/* ========== Patrimonio: activos, ingresos, balance y consejos ========== */
+const ASSET_LBL = { liq: 'Líquido (efectivo y cuentas)', inv: 'Inversiones', cobrar: 'Por cobrar (me deben)', fijo: 'Bienes (no líquidos)' };
+const isMain = a => S.settings.mainAsset === a.id;
+// La cuenta principal se mueve sola: valor capturado + ingresos − gastos registrados DESPUÉS de capturarlo.
+// El momento de registro sale del id (empieza con Date.now() en base 36); un movimiento con fecha anterior
+// a la captura se considera ya incluido en el saldo que escribiste.
+const txTs = x => { const n = parseInt(String(x.id).slice(0, 8), 36); return Number.isFinite(n) ? n : 0; };
+function assetValue(a) {
+  if (!isMain(a)) return a.valor;
+  return a.valor + sum(S.tx.filter(x => x.date >= a.valueDate && txTs(x) >= a.valueTs), x => x.type === 'ingreso' ? x.amount : -x.amount);
+}
+function patrimonio() {
+  const by = { liq: 0, inv: 0, cobrar: 0, fijo: 0 };
+  S.assets.forEach(a => { by[ASSET_T[a.tipo] || 'fijo'] += assetValue(a); });
+  const ef = S.settings.emergencyFund, port = sum(S.portfolio, p => p.amount), debt = sum(S.debts, d => d.remaining);
+  const activos = by.liq + by.inv + by.cobrar + by.fijo + ef + port;
+  return { by, ef, port, debt, activos, neto: activos - debt, liquid: by.liq + ef };
+}
+function incomeStatus(i) {
+  const s = billStatus(i);
+  const label = s.label.replace('Pagado', 'Cobrado').replace('Vence hoy', 'Se espera hoy').replace('Vence mañana', 'Se espera mañana').replace('Vence en', 'Se espera en').replace('Vencido hace', 'Atrasado hace');
+  return { ...s, label };
+}
+const incPerMonth = () => sum(S.incomes.filter(i => i.kind !== 'unico'), perMonth);
+const fixPerMonth = () => sum(S.bills.filter(b => b.kind !== 'unico'), perMonth);
+
+function resumenExtra() {
+  const hasData = S.assets.length || S.incomes.length || S.debts.length || S.portfolio.length || S.settings.emergencyFund;
+  const P = patrimonio(), top = tips()[0];
+  return `${hasData ? `<div class="card"><div class="row sp" style="margin:0"><h2 style="margin:0">Patrimonio neto</h2><button class="btn ghost sm" data-act="goto-pat">Ver</button></div>
+    <div class="big ${P.neto >= 0 ? 'pos' : 'neg'}">${money(P.neto)}</div><div class="mut">Activos ${money(P.activos)} − deudas ${money(P.debt)}</div></div>` : ''}
+  ${top ? `<div class="card"><div class="row sp" style="margin:0"><h2 style="margin:0">💡 Consejo para ti</h2><button class="btn ghost sm" data-act="goto-tips">Ver más</button></div><p style="margin:6px 0 0"><b>${esc(top.t)}</b></p><p class="mut" style="margin:2px 0 0">${esc(top.d)}</p></div>` : ''}`;
+}
+
+const patTabs = () => `<div class="subtabs">${[['balance', '📊 Balance'], ['activos', '💼 Activos'], ['ingresos', '💵 Ingresos'], ['consejos', '💡 Consejos']].map(([k, l]) => `<button data-act="pattab" data-v="${k}" class="${ui.patTab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+function viewPat() {
+  const v = { balance: viewPatBalance, activos: viewActivos, ingresos: viewIngresos, consejos: viewConsejos }[ui.patTab] || viewPatBalance;
+  return patTabs() + v();
+}
+
+function viewPatBalance() {
+  const P = patrimonio(), incM = incPerMonth(), fixM = fixPerMonth(), margin = incM - fixM;
+  const needs = avgMonthly().needs || fixM, months = needs > 0 ? P.liquid / needs : null;
+  const main = S.assets.find(isMain);
+  const parts = [['Líquido (efectivo y cuentas)', P.by.liq], ['Fondo de emergencia', P.ef], ['Inversiones', P.port + P.by.inv], ['Por cobrar (me deben)', P.by.cobrar], ['Bienes (auto, equipo…)', P.by.fijo]].filter(x => x[1] > 0);
+  const tot = sum(parts, x => x[1]);
+  const pend = sum(S.incomes, i => pendingMonth(i).length * i.amount);
+  let verdict;
+  if (!S.assets.length && !S.incomes.length) verdict = 'Empieza cargando tus activos (efectivo, cuentas, bienes) y tus ingresos: así el balance se arma solo.';
+  else if (P.neto < 0) verdict = 'Debes más de lo que tienes. La prioridad es bajar deudas, empezando por las de mayor tasa.';
+  else if (incM > 0 && margin < 0) verdict = `Tus gastos fijos superan tus ingresos recurrentes por ${money(-margin)} al mes. Revisa qué recortar o qué ingreso falta registrar.`;
+  else if (incM > 0) verdict = `Después de tus gastos fijos te quedan unos ${money(margin)} al mes (${(margin / incM * 100).toFixed(0)}% de tus ingresos recurrentes).`;
+  else verdict = 'Registra tus ingresos recurrentes en la sección Ingresos para estimar tu margen mensual.';
+  return `<div class="card"><div class="mut">Patrimonio neto</div><div class="big ${P.neto >= 0 ? 'pos' : 'neg'}">${money(P.neto)}</div>
+    <div class="row sp" style="margin:4px 0 0"><span class="mut">Lo que tienes</span><b>${money(P.activos)}</b></div>
+    <div class="row sp" style="margin:0"><span class="mut">Lo que debes</span><b class="neg">−${money(P.debt)}</b></div>
+    <p style="margin:8px 0 0">${esc(verdict)}</p></div>
+  <div class="card"><h3>De qué se compone</h3>
+    ${parts.length ? parts.map(([n, v]) => `<div class="row sp" style="margin:0"><span>${esc(n)}</span><span>${money(v)} · ${(v / tot * 100).toFixed(0)}%</span></div><div class="bar"><i style="width:${v / tot * 100}%"></i></div>`).join('') : '<p class="empty">Aún no hay activos registrados.</p>'}
+    <p class="note">Incluye tu fondo de emergencia y tus inversiones registradas en la pestaña Inversión. No los vuelvas a capturar como activos o se contarán dos veces.</p></div>
+  <div class="card"><h3>Flujo mensual estimado</h3>
+    <div class="row sp" style="margin:0"><span>Ingresos recurrentes</span><b class="pos">${money(incM)}</b></div>
+    <div class="row sp" style="margin:0"><span>Gastos fijos (pagos)</span><b class="neg">−${money(fixM)}</b></div>
+    <div class="row sp" style="margin:6px 0 0;border-top:1px solid var(--bd);padding-top:6px"><b>Margen</b><b class="${margin >= 0 ? 'pos' : 'neg'}">${money(margin)}</b></div>
+    ${pend > 0 ? `<p class="mut" style="margin:6px 0 0">Por cobrar este mes: ${money(pend)}</p>` : ''}
+    ${months !== null ? `<p class="mut" style="margin:6px 0 0">Tu dinero líquido cubre unos <b>${months.toFixed(1)} meses</b> de gastos.</p>` : ''}
+    <p class="note">Las ventas únicas no cuentan aquí: entran al balance cuando las cobras. Si creaste recordatorios de pago de tus deudas, ya están en los gastos fijos.</p></div>
+  ${main ? `<div class="card"><h3>Cuenta principal</h3><div class="row sp" style="margin:0"><span>${esc(main.nombre)}</span><b>${money(assetValue(main))}</b></div><p class="note">Se actualiza sola con cada ingreso y gasto que registras desde el ${fmtDate(main.valueDate)}. Si no coincide con tu banco, actualiza su valor en Activos.</p></div>` : ''}`;
+}
+
+/* ---- Activos ---- */
+function assetFields(a) {
+  const liq = Object.keys(ASSET_T).filter(k => ASSET_T[k] === 'liq');
+  return [
+    { k: 'nombre', label: 'Nombre (ej. Cuenta BBVA, Moto, Laptop)', required: true, value: a && a.nombre },
+    { k: 'tipo', label: 'Tipo', type: 'select', options: Object.keys(ASSET_T), value: a ? a.tipo : 'Cuenta bancaria / ahorro' },
+    { k: 'valor', label: 'Valor actual ($)', type: 'number', required: true, value: a ? Math.round(assetValue(a) * 100) / 100 : '' },
+    { k: 'costo', label: 'Lo que pagaste (opcional)', type: 'number', min: 0, value: a && a.costo ? a.costo : '' },
+    { k: 'main', label: 'Cuenta principal: se mueve sola con mis ingresos y gastos', type: 'checkbox', value: a ? isMain(a) : false, showIf: { k: 'tipo', in: liq } }
+  ];
+}
+function saveAsset(a, v) {
+  if (v.valor < 0 && !v.main) return 'El valor no puede ser negativo';
+  const isNew = !a; if (isNew) a = { id: uid() };
+  Object.assign(a, { nombre: v.nombre, tipo: v.tipo, valor: v.valor, costo: v.costo || 0, valueDate: todayISO(), valueTs: Date.now() });
+  if (isNew) S.assets.push(a);
+  if (v.main) S.settings.mainAsset = a.id; else if (S.settings.mainAsset === a.id) S.settings.mainAsset = '';
+}
+function viewActivos() {
+  const P = patrimonio(), list = [...S.assets].sort((a, b) => assetValue(b) - assetValue(a));
+  return `<div class="grid3"><div class="stat"><small>Activos cargados</small><b>${money(sum(S.assets, assetValue))}</b></div><div class="stat"><small>Líquido</small><b>${money(P.by.liq)}</b></div><div class="stat"><small>Bienes</small><b>${money(P.by.fijo)}</b></div></div>
+  <div class="row"><button class="btn" data-act="add-asset">＋ Activo</button><button class="btn ghost" data-act="add-sale">＋ Venta</button></div>
+  ${list.length ? list.map(a => { const v = assetValue(a), gain = a.costo > 0 && ASSET_T[a.tipo] === 'fijo' ? v - a.costo : null;
+    return `<div class="card"><div class="row sp" style="margin:0"><div><b>${esc(a.nombre)}</b><div class="mut">${esc(a.tipo)}${isMain(a) ? ' · cuenta principal 🔄' : ''}${a.costo ? ' · costo ' + money(a.costo) : ''}</div></div><div class="r"><b>${money(v)}</b>${gain !== null ? `<div>${chip((gain >= 0 ? '+' : '−') + money(Math.abs(gain)), gain >= 0 ? 'ok' : 'bad')}</div>` : ''}</div></div>
+    <div class="row"><button class="btn sm" data-act="val-asset" data-id="${esc(a.id)}">Actualizar valor</button><button class="btn ghost sm" data-act="sell-asset" data-id="${esc(a.id)}">Vender</button><button class="btn ghost sm" data-act="edit-asset" data-id="${esc(a.id)}">Editar</button><button class="btn danger sm" data-act="del-asset" data-id="${esc(a.id)}">Eliminar</button></div></div>`; }).join('')
+    : '<p class="empty">Carga lo que tienes: efectivo, cuentas, moto o auto, equipo, dinero que te deben…</p>'}
+  <p class="note">Tu fondo de emergencia y tus inversiones registradas ya cuentan en el balance; no los repitas aquí. “Vender” da de baja el activo y registra el ingreso. Los bienes se valúan a tu estimación: actualiza el valor de vez en cuando.</p>`;
+}
+function actAssetForm(a) {
+  openForm({ title: a ? 'Editar activo' : 'Nuevo activo', fields: assetFields(a), onSubmit: v => saveAsset(a, v) });
+}
+function actValAsset(id) {
+  const a = S.assets.find(x => x.id === id); if (!a) return;
+  openForm({ title: `Actualizar ${a.nombre}`, fields: [{ k: 'valor', label: 'Valor actual ($)', type: 'number', required: true, value: Math.round(assetValue(a) * 100) / 100 }],
+    onSubmit: v => { if (v.valor < 0 && !isMain(a)) return 'El valor no puede ser negativo'; a.valor = v.valor; a.valueDate = todayISO(); a.valueTs = Date.now(); } });
+}
+function recordSale(nombre, amount, date, cobrado) {
+  if (cobrado) S.tx.push({ id: uid(), date, type: 'ingreso', cat: 'Ventas / freelance', amount, note: 'Venta: ' + nombre });
+  else S.incomes.push({ id: uid(), nombre: 'Venta: ' + nombre, amount, kind: 'unico', dueDay: 1, weekday: 1, since: '', dueDate: date, cat: 'Ventas / freelance', paid: {}, tx: {}, paidOn: null, txId: null });
+  ui.month = date.slice(0, 7);
+  toast(`Venta registrada. Aparta ~${money(amount * 0.2)} (20%) para ahorro.`);
+}
+function actSellAsset(id) {
+  const a = S.assets.find(x => x.id === id); if (!a) return;
+  openForm({ title: `Vender ${a.nombre}`, submit: 'Registrar venta', fields: [
+    { k: 'amount', label: 'Precio de venta ($)', type: 'number', required: true, min: 0.01, value: Math.round(assetValue(a) * 100) / 100 || '' },
+    { k: 'date', label: 'Fecha', type: 'date', value: todayISO(), required: true },
+    { k: 'cobrado', label: 'Ya me pagaron (si no, queda como ingreso por cobrar)', type: 'checkbox', value: true }
+  ], onSubmit: v => {
+    if (!ISO_RE.test(v.date)) return 'Fecha inválida';
+    S.assets = S.assets.filter(x => x.id !== id); if (S.settings.mainAsset === id) S.settings.mainAsset = '';
+    recordSale(a.nombre, v.amount, v.date, v.cobrado);
+    if (a.costo > 0) setTimeout(() => toast(`${v.amount >= a.costo ? 'Ganancia' : 'Pérdida'} frente a lo que pagaste: ${money(Math.abs(v.amount - a.costo))}`), 3400);
+  } });
+}
+function actAddSale() {
+  openForm({ title: 'Venta o ingreso único', fields: [
+    { k: 'nombre', label: 'Qué vendiste o de qué es el ingreso', required: true },
+    { k: 'amount', label: 'Monto ($)', type: 'number', required: true, min: 0.01 },
+    { k: 'date', label: 'Fecha (de cobro)', type: 'date', value: todayISO(), required: true },
+    { k: 'cobrado', label: 'Ya me pagaron (si no, queda por cobrar)', type: 'checkbox', value: true }
+  ], onSubmit: v => { if (!ISO_RE.test(v.date)) return 'Fecha inválida'; recordSale(v.nombre, v.amount, v.date, v.cobrado); } });
+}
+
+/* ---- Ingresos recurrentes ---- */
+function incomeFields(b) {
+  const f = billFields(b);
+  f[0].label = 'Concepto (ej. Sueldo, Comisiones, Renta que cobro)';
+  f[1].label = 'Monto por cobro ($)';
+  if (!b) f[2].value = KIND_L.quincenal;
+  f[f.length - 1] = { k: 'cat', label: 'Tipo de ingreso', type: 'select', options: CATS.ingreso, value: b ? b.cat : 'Sueldo' };
+  return f;
+}
+function viewIngresos() {
+  const sorted = [...S.incomes].sort((a, b) => urgency(a) - urgency(b));
+  const pend = sum(S.incomes, i => pendingMonth(i).length * i.amount);
+  return `<div class="grid3"><div class="stat"><small>Recurrentes al mes</small><b class="pos">${money(incPerMonth())}</b></div><div class="stat"><small>Por cobrar este mes</small><b>${money(pend)}</b></div><div class="stat"><small>Cobros pendientes</small><b>${sum(S.incomes, i => pendingMonth(i).length)}</b></div></div>
+  <div class="row"><button class="btn" data-act="add-income">＋ Ingreso recurrente</button><button class="btn ghost" data-act="add-sale">＋ Venta</button></div>
+  ${sorted.length ? sorted.map(i => { const s = incomeStatus(i);
+    return `<div class="card"><div class="row sp" style="margin:0"><div><b>${esc(i.nombre)}</b><div class="mut">${esc(bwhen(i))} · ${esc(i.cat)}</div></div><div class="r"><b class="pos">${money(i.amount)}</b><div>${chip(s.label, s.cls === 'bad' ? 'warn' : s.cls)}</div></div></div>
+    ${s.nextISO ? `<div class="mut">Próximo: ${fmtDate(s.nextISO)}</div>` : ''}
+    <div class="row"><button class="btn sm" data-act="toggle-income" data-id="${esc(i.id)}">${s.key === 'pagado' ? 'Deshacer cobro' : 'Registrar cobro'}</button><button class="btn ghost sm" data-act="edit-income" data-id="${esc(i.id)}">Editar</button><button class="btn danger sm" data-act="del-income" data-id="${esc(i.id)}">Eliminar</button></div></div>`; }).join('')
+    : '<p class="empty">Agrega tu sueldo (semanal, quincenal o mensual), comisiones o cualquier ingreso que esperes. Al registrar el cobro se suma a tus movimientos y a tu cuenta principal.</p>'}
+  <p class="note">“Registrar cobro” crea el ingreso con la fecha de hoy. Para una venta que ya cobraste o que te van a pagar después, usa “＋ Venta”.</p>`;
+}
+function actToggleIncome(id) {
+  const i = S.incomes.find(x => x.id === id); if (!i) return;
+  const st = billStatus(i), key = st.target;
+  if (st.key === 'pagado') {
+    if (i.kind === 'unico') { if (i.txId) S.tx = S.tx.filter(x => x.id !== i.txId); i.paidOn = null; i.txId = null; }
+    else { const t = i.tx[key]; if (t) S.tx = S.tx.filter(x => x.id !== t); delete i.paid[key]; delete i.tx[key]; }
+  } else {
+    const txId = uid();
+    S.tx.push({ id: txId, date: todayISO(), type: 'ingreso', cat: i.cat, amount: i.amount, note: 'Cobro: ' + i.nombre });
+    if (i.kind === 'unico') { i.paidOn = todayISO(); i.txId = txId; } else { i.paid[key] = true; i.tx[key] = txId; }
+    toast(`Cobro registrado. Págate primero: aparta ~${money(i.amount * 0.2)} (20%).`);
+  }
+  save(); render();
+}
+
+/* ---- Consejos de ahorro (reglas sobre tus propios datos) ---- */
+function catAvg() {
+  const yms = [...new Set(S.tx.map(x => x.date.slice(0, 7)))].sort().slice(-3), n = yms.length || 1, by = {};
+  S.tx.filter(x => x.type === 'gasto' && yms.includes(x.date.slice(0, 7))).forEach(x => { by[x.cat] = (by[x.cat] || 0) + x.amount; });
+  Object.keys(by).forEach(k => { by[k] /= n; });
+  return { by, n, yms };
+}
+function tips() {
+  const m = avgMonthly(), ing = m.ing, out = [], C = catAvg(), by = C.by, ym = todayISO().slice(0, 7);
+  const add = (pri, icon, t, d, impact) => out.push({ pri, icon, t, d, impact: Math.max(0, Math.round(impact || 0)) });
+  const topCat = group => Object.entries(by).filter(([c]) => groupOf(c) === group).sort((a, b) => b[1] - a[1])[0];
+  const rate = ing > 0 ? m.cap / ing : null;
+  if (rate !== null && rate < 0.2) add(rate < 0.1 ? 90 : 60, '🎯', `Ahorras ${Math.max(0, rate * 100).toFixed(0)}% de tu ingreso`, `La referencia es 20%. Para llegar, aparta ${money(ing * 0.2)} al mes. Si hoy no se puede, empieza con 5% y súbelo cada mes.`, ing * 0.2 - m.cap);
+  const dear = S.debts.filter(d => d.remaining > 0 && d.rate >= 20);
+  if (dear.length) { const interest = sum(dear, d => d.remaining * d.rate / 100 / 12); add(95, '💳', `Tus deudas caras te cuestan ~${money(interest)} al mes en intereses`, `Paga primero la de mayor tasa (${dear.sort((a, b) => b.rate - a.rate)[0].nombre}); cada peso extra ahí rinde más que cualquier inversión.`, interest); }
+  const late = S.bills.filter(b => billStatus(b).key === 'vencido');
+  if (late.length) add(85, '⏰', `Tienes ${late.length} pago${late.length > 1 ? 's' : ''} vencido${late.length > 1 ? 's' : ''}`, 'Los recargos y comisiones por atraso son dinero perdido. Paga primero estos y programa una alarma en Calendar.', 0);
+  if (ing > 0) {
+    const des = sum(Object.entries(by).filter(([c]) => groupOf(c) === 'Deseo'), x => x[1]);
+    if (des > 0.3 * ing) { const t = topCat('Deseo'); add(70, '🛍️', `Tus gustos son ${(des / ing * 100).toFixed(0)}% de tu ingreso`, `La referencia es 30%. Tu mayor gasto es ${t[0]} (${money(t[1])} al mes). Fija un tope mensual y págalo en efectivo o con tarjeta de débito.`, des - 0.3 * ing); }
+    const rest = by['Restaurantes'] || 0;
+    if (rest > 0.08 * ing) add(45, '🍽️', `Restaurantes: ${money(rest)} al mes`, 'Cocinar en casa dos comidas más por semana suele recortar una cuarta parte de este gasto.', rest * 0.25);
+  }
+  const subs = Math.max(sum(S.bills.filter(b => b.cat === 'Suscripciones'), perMonth), by['Suscripciones'] || 0);
+  if (subs > 0) add(50, '📺', `Suscripciones: ${money(subs)} al mes (${money(subs * 12)} al año)`, 'Revisa cuáles usaste este mes. Cancela las que no y comparte planes familiares cuando se pueda.', subs * 0.3);
+  const small = S.tx.filter(x => x.type === 'gasto' && x.amount <= 100 && ['Restaurantes', 'Ocio', 'Compras', 'Otros gustos'].includes(x.cat) && C.yms.includes(x.date.slice(0, 7)));
+  if (small.length >= 8) { const tot = sum(small, x => x.amount) / C.n; add(40, '🐜', `Gastos hormiga: ~${money(tot)} al mes en compras chicas`, `Son ${(small.length / C.n).toFixed(0)} compras de $100 o menos al mes. Una por semana menos ya se nota.`, tot * 0.3); }
+  const needs = m.needs, ef = S.settings.emergencyFund;
+  if (needs > 0 && ef < 3 * needs) { const gap = 3 * needs - ef; add(80, '🛟', `Te faltan ${money(gap)} para tu fondo de 3 meses`, m.cap > 0 ? `Con tu ahorro actual llegarías en unos ${Math.ceil(gap / m.cap)} ${Math.ceil(gap / m.cap) === 1 ? 'mes' : 'meses'}. Es la base antes de invertir.` : 'Es la base antes de invertir: sin él, un imprevisto se vuelve deuda.', 0); }
+  const sales = sum(S.tx.filter(x => x.type === 'ingreso' && x.cat === 'Ventas / freelance' && x.date.startsWith(ym)), x => x.amount);
+  if (sales > 0) add(55, '🏷️', `Este mes llevas ${money(sales)} por ventas`, `Los ingresos que varían se ahorran mejor por porcentaje: aparta 20% de cada venta (${money(sales * 0.2)} de lo de este mes) antes de gastarlo.`, 0);
+  const rec = [...S.incomes].filter(i => i.kind !== 'unico').sort((a, b) => perMonth(b) - perMonth(a))[0];
+  if (rec) add(35, '🪙', `Págate primero en cada cobro de “${rec.nombre}”`, `Aparta ${money(rec.amount * 0.2)} (20%) el día que cobres, antes de pagar lo demás. Es más fácil que ahorrar lo que sobra a fin de mes.`, 0);
+  const prior = C.yms.filter(y => y !== ym);
+  if (prior.length) {
+    const cur = {}, prev = {};
+    S.tx.filter(x => x.type === 'gasto' && groupOf(x.cat) !== 'Ahorro').forEach(x => { const y = x.date.slice(0, 7); if (y === ym) cur[x.cat] = (cur[x.cat] || 0) + x.amount; else if (prior.includes(y)) prev[x.cat] = (prev[x.cat] || 0) + x.amount / prior.length; });
+    const up = Object.keys(cur).map(c => [c, cur[c], prev[c] || 0]).filter(([, a, b]) => b > 0 && a > 1.25 * b && a - b > 500).sort((a, b) => (b[1] - b[2]) - (a[1] - a[2]))[0];
+    if (up) add(48, '📈', `${up[0]} va ${money(up[1] - up[2])} arriba de tu promedio`, `Llevas ${money(up[1])} este mes contra ${money(up[2])} de promedio. Revisa si fue algo único o ya es costumbre.`, up[1] - up[2]);
+  }
+  const cash = sum(S.assets.filter(a => ASSET_T[a.tipo] === 'liq'), assetValue);
+  if (needs > 0 && cash > 2 * needs) { const ex = cash - 2 * needs, r = S.settings.cetes; add(52, '💤', `Tienes ${money(ex)} parados arriba de 2 meses de gastos`, `Lo que no vayas a usar puede estar en Cetes o una cajita con rendimiento${r > 0 ? `: a ${r}% anual rendiría ~${money(ex * r / 100 / 12)} al mes antes de impuestos` : ''}.`, r > 0 ? ex * r / 100 / 12 : 0); }
+  const last = S.tx.map(x => x.date).sort().pop();
+  if (!last || dayDiff(todayISO(), last) > 7) add(30, '📝', 'Llevas días sin registrar movimientos', 'Anotar tus gastos cada día toma un minuto y es lo que hace que todos los números de esta app sean confiables.', 0);
+  if (!out.length && ing > 0) add(10, '✅', 'Vas bien', 'Tu ahorro y tus gastos están dentro de las referencias. Automatiza tu aporte y revisa la pestaña Inversión.', 0);
+  return out.sort((a, b) => b.pri - a.pri);
+}
+function viewConsejos() {
+  const T = tips();
+  return `<div class="card"><h2>💡 Consejos con tus números</h2>
+    ${T.length ? T.slice(0, 8).map(t => `<div class="tip"><span style="font-size:22px">${t.icon}</span><div><b>${esc(t.t)}</b>${t.impact > 0 ? ' ' + chip('≈ ' + money(t.impact) + '/mes') : ''}<div class="mut">${esc(t.d)}</div></div></div>`).join('') : '<p class="empty">Registra ingresos y gastos de al menos un mes para recibir consejos personalizados.</p>'}
+    <p class="note">Se calculan con tus movimientos, pagos, deudas y activos, y se ordenan por urgencia. Los montos son estimaciones, no promesas de ahorro. Es información general, no asesoría financiera.</p></div>`;
+}
+
 /* ========== Render ========== */
-const TITLES = { resumen: 'Resumen', mov: 'Movimientos', deudas: 'Deudas', pagos: 'Pagos y recordatorios', inv: 'Inversión' };
+const TITLES = { resumen: 'Resumen', mov: 'Movimientos', pat: 'Patrimonio', deudas: 'Deudas', pagos: 'Pagos y recordatorios', inv: 'Inversión' };
 function render() {
   if (!ui.unlocked) return;
   try {
-    const views = { resumen: viewResumen, mov: viewMov, deudas: viewDeudas, pagos: viewPagos, inv: viewInv };
+    const views = { resumen: viewResumen, mov: viewMov, pat: viewPat, deudas: viewDeudas, pagos: viewPagos, inv: viewInv };
     const al = ui.tab === 'pagos' ? [] : alertBills();
     $('#view').innerHTML = (al.length ? `<button class="alert" data-tab="pagos">⚠️ ${al.length} pago${al.length > 1 ? 's' : ''} por atender (vencido o próximo a vencer). Toca para ver.</button>` : '') + views[ui.tab]();
     $('#sub').textContent = TITLES[ui.tab];
@@ -905,6 +1142,19 @@ document.addEventListener('click', e => {
     case 'lock': lockApp(); break;
     case 'chpw': showLock('change'); break;
     case 'forgot': if (confirm('Olvidar la contraseña borra TODOS tus datos de este teléfono (no se pueden recuperar, salvo con un respaldo exportado). ¿Continuar?') && confirm('Confirma de nuevo: se borrarán todos los datos y la contraseña.')) { try { localStorage.removeItem(KEY); localStorage.removeItem(AUTH); localStorage.removeItem(AUTH + '_try'); } catch (e) {} S = normalize(null); showLock('setup'); } break;
+    case 'pattab': ui.patTab = v; render(); window.scrollTo(0, 0); break;
+    case 'goto-pat': ui.tab = 'pat'; ui.patTab = 'balance'; render(); window.scrollTo(0, 0); break;
+    case 'goto-tips': ui.tab = 'pat'; ui.patTab = 'consejos'; render(); window.scrollTo(0, 0); break;
+    case 'add-asset': actAssetForm(null); break;
+    case 'edit-asset': actAssetForm(S.assets.find(x => x.id === id) || null); break;
+    case 'val-asset': actValAsset(id); break;
+    case 'sell-asset': actSellAsset(id); break;
+    case 'del-asset': if (confirm('¿Eliminar este activo? (para una venta usa “Vender”)')) { S.assets = S.assets.filter(x => x.id !== id); if (S.settings.mainAsset === id) S.settings.mainAsset = ''; save(); render(); } break;
+    case 'add-sale': actAddSale(); break;
+    case 'add-income': openForm({ title: 'Nuevo ingreso recurrente', fields: incomeFields(null), onSubmit: x => { const r = billFromForm(x); if (typeof r === 'string') return r; S.incomes.push({ id: uid(), ...r, since: todayISO(), paid: {}, tx: {}, paidOn: null, txId: null }); } }); break;
+    case 'edit-income': { const i = S.incomes.find(z => z.id === id); if (i) openForm({ title: 'Editar ingreso', fields: incomeFields(i), onSubmit: x => { const r = billFromForm(x); if (typeof r === 'string') return r; if (r.kind !== i.kind || r.dueDay !== i.dueDay || r.weekday !== i.weekday) i.since = todayISO(); Object.assign(i, r); } }); break; }
+    case 'toggle-income': actToggleIncome(id); break;
+    case 'del-income': removeBy('incomes', id, '¿Eliminar este ingreso?'); break;
     case 'export': doExport(); break;
     case 'import': $('#imp').click(); break;
     case 'wipe': if (confirm('¿Borrar TODOS los datos de este teléfono? Esta acción no se puede deshacer.') && confirm('Confirma de nuevo: se borrará todo.')) { S = normalize(null); save(); render(); toast('Datos borrados'); } break;
