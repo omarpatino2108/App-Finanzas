@@ -1,6 +1,6 @@
 // Service worker: la app funciona sin internet. Archivos propios: red primero (para recibir
 // actualizaciones) y caché como respaldo. Las consultas a otros sitios (precios) no se guardan.
-const CACHE = 'mis-finanzas-v2';
+const CACHE = 'mis-finanzas-v3';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
